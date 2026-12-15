@@ -1,0 +1,23 @@
+# CRM Ритуальных Услуг — зависимости бэкенда.
+# Установка:  pip install -r requirements.txt
+
+fastapi==0.139.0
+uvicorn[standard]>=0.30,<1.0
+sqlalchemy==2.0.51
+pydantic==2.13.4
+alembic==1.18.5
+
+# --- Авторизация ---
+python-jose[cryptography]==3.5.0
+passlib[bcrypt]==1.7.4
+
+# ВАЖНО: bcrypt строго 4.0.x. В 4.1+ удалён атрибут __about__, из-за чего
+# passlib 1.7.4 падает с "module 'bcrypt' has no attribute '__about__'"
+# и логин перестаёт работать. Не поднимать без обновления passlib.
+bcrypt==4.0.1
+
+# --- Драйвер PostgreSQL для production (в dev по умолчанию SQLite) ---
+# psycopg2-binary>=2.9,<3.0
+
+# --- Тесты (TestClient из FastAPI) ---
+httpx>=0.27
