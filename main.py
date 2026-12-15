@@ -25,6 +25,8 @@ from decimal import Decimal
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import HTMLResponse
+from pathlib import Path
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select, update
@@ -77,6 +79,12 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    return (Path(__file__).parent / "kanban.html").read_text(encoding="utf-8")
+
 
 # Разрешаем запросы из браузера (например, при открытии kanban.html напрямую
 # как файла file:// или с другого порта).
