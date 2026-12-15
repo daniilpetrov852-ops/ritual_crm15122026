@@ -29,11 +29,12 @@ DATABASE_URL: str = os.getenv(
 # SQLite требует connect_args={"check_same_thread": False}, т.к. FastAPI
 # обслуживает запросы в нескольких потоках/корутинах.
 # Для PostgreSQL этот аргумент не передаётся.
-_connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+_is_sqlite = DATABASE_URL.startswith("sqlite")
+connect_args = {"check_same_thread": False} if _is_sqlite else {}
 
 engine = create_engine(
     DATABASE_URL,
-    connect_args=_connect_args,
+    connect_args=connect_args,
     # pool_pre_ping=True помогает обнаружить «мёртвые» соединения в PostgreSQL.
     pool_pre_ping=True,
     # echo=True — логирует все SQL-запросы (могут содержать данные!).
@@ -42,7 +43,8 @@ engine = create_engine(
 )
 
 # Включаем поддержку внешних ключей в SQLite (по умолчанию они отключены).
-if DATABASE_URL.startswith("sqlite"):
+# PostgreSQL не понимает PRAGMA foreign_keys, поэтому вешаем только для sqlite.
+if _is_sqlite:
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragma(dbapi_conn, _connection_record):
         cursor = dbapi_conn.cursor()

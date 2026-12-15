@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.env
+crm_dev.db
+*.db
+venv/
+.venv/
+.pycache/
