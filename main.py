@@ -25,9 +25,9 @@ from decimal import Decimal
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pathlib import Path
-from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
@@ -80,12 +80,6 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-
-@app.get("/", response_class=HTMLResponse)
-async def root():
-    return (Path(__file__).parent / "kanban.html").read_text(encoding="utf-8")
-
-
 # Разрешаем запросы из браузера (например, при открытии kanban.html напрямую
 # как файла file:// или с другого порта).
 #
@@ -106,6 +100,11 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    return (Path(__file__).parent / "kanban.html").read_text(encoding="utf-8")
 
 
 # ===========================================================================
@@ -515,6 +514,9 @@ class CustomerResponse(BaseModel):
     full_name: str
     phone: str
     address: Optional[str] = None
+    orders_count: int = 0                 # заказов у клиента
+    total: Decimal = Decimal("0")         # сумма заказов
+    debt: Decimal = Decimal("0")          # не оплачено
 
 
 class CustomerCreate(BaseModel):
@@ -1831,11 +1833,31 @@ def list_customers(
     active_shop_id: int = Depends(get_active_shop_id),
     db: Session = Depends(get_db),
 ) -> List[CustomerResponse]:
-    """Используется для выпадающего списка «Клиент» в форме создания заказа."""
+    """Клиенты магазина со сводкой по заказам: сколько заказов, на какую сумму и сколько не оплачено."""
+    ZERO = Decimal("0")
     customers = db.execute(
         select(Customer).where(Customer.shop_id == active_shop_id).order_by(Customer.full_name)
     ).scalars().all()
-    return [CustomerResponse.model_validate(c) for c in customers]
+    orders = db.execute(
+        select(Order).where(Order.shop_id == active_shop_id)
+        .options(selectinload(Order.items), selectinload(Order.payments))
+    ).scalars().all()
+    stats: dict = {}
+    for o in orders:
+        total = o.total_price or ZERO
+        paid = total if o.is_paid_effective else (min(o.amount_paid, total) if total > 0 else o.amount_paid)
+        st = stats.setdefault(o.customer_id, [0, ZERO, ZERO])
+        st[0] += 1
+        st[1] += total
+        st[2] += max(total - paid, ZERO)
+    result = []
+    for c in customers:
+        r = CustomerResponse.model_validate(c)
+        st = stats.get(c.id)
+        if st:
+            r.orders_count, r.total, r.debt = st
+        result.append(r)
+    return result
 
 
 @app.post(
@@ -2273,5 +2295,3 @@ def dashboard_details(
 @app.get("/health", tags=["Служебные"], summary="Проверка работоспособности")
 def health_check():
     return {"status": "ok", "service": "CRM Ритуальных Услуг"}
-
-# auto-deploy smoke test

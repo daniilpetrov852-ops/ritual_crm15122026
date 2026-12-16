@@ -1006,6 +1006,12 @@
   .totals-bar b { font-size: 19px; color: var(--text); margin-left: 6px; }
   .totals-bar b.owe { color: var(--red-bright); }
   @media (max-width: 760px) { #modal .modal-actions { flex-wrap: wrap; } .totals-bar { width: 100%; } }
+
+  .cust-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .search-input { background: var(--input-bg); border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 10px 14px; font-size: 14px; font-family: inherit; min-width: 260px; outline: none; }
+  .search-input:focus { border-color: var(--gold); }
+  .customers-table .r { text-align: right; white-space: nowrap; }
+  @media (max-width: 760px) { .search-input { min-width: 0; flex: 1; } .cust-tools { width: 100%; } }
 </style>
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("crm-theme") || "light"; } catch (e) { document.documentElement.dataset.theme = "light"; }</script>
 </head>
@@ -1222,22 +1228,28 @@
 <div class="customers-view" id="customers-view">
   <div class="customers-toolbar">
     <h2>Клиенты</h2>
+    <div class="cust-tools">
+      <input type="text" id="cust-search" class="search-input" placeholder="🔍 Фамилия или телефон…" oninput="onCustSearch(this.value)">
+      <div class="period-btns" id="cust-filter">
+        <button data-f="all" class="active" onclick="setCustFilter('all')">Все</button>
+        <button data-f="debt" onclick="setCustFilter('debt')">Должники</button>
+      </div>
+    </div>
   </div>
   <table class="customers-table" id="customers-table">
     <thead>
       <tr>
-        <th>ФИО</th>
+        <th>Клиент</th>
         <th>Телефон</th>
-        <th>Telegram</th>
-        <th>Заказов</th>
+        <th class="r">Заказов</th>
+        <th class="r">Сумма заказов</th>
+        <th class="r">Долг</th>
         <th></th>
       </tr>
     </thead>
     <tbody id="customers-tbody"></tbody>
   </table>
-  <div class="customers-empty" id="customers-empty" style="display:none">
-    Клиентов пока нет — нажмите «+ Новый клиент» вверху.
-  </div>
+  <div class="customers-empty" id="customers-empty" style="display:none"></div>
 </div>
 
 <!-- EMPLOYEES VIEW (только владелец) -->
@@ -1664,11 +1676,14 @@
   </div>
 </div>
 
-<!-- MODAL: создание клиента (со вкладки «Клиенты») -->
+<!-- MODAL: карточка клиента (создание / правка) -->
 <div class="modal-overlay" id="customer-modal" onclick="closeCustomerModalOutside(event)">
-  <div class="modal" style="width:380px" onclick="event.stopPropagation()">
+  <div class="modal" style="width:560px" onclick="event.stopPropagation()">
     <div class="modal-head">
-      <div class="modal-title">Новый клиент</div>
+      <div>
+        <div class="modal-title" id="cm-title">Новый клиент</div>
+        <div class="modal-subtitle" id="cm-subtitle"></div>
+      </div>
       <button class="modal-close" onclick="closeCustomerModal()">✕</button>
     </div>
     <div class="modal-body">
@@ -1676,26 +1691,27 @@
       <div class="modal-section">
         <div class="modal-grid">
           <div class="modal-field full">
-            <label>ФИО клиента</label>
+            <label>ФИО клиента *</label>
             <input type="text" id="cm-name" placeholder="Иванова Мария Петровна">
           </div>
           <div class="modal-field full">
-            <label>Телефон</label>
+            <label>Телефон *</label>
             <input type="text" id="cm-phone" placeholder="+7 900 000-00-00">
           </div>
           <div class="modal-field full">
             <label>Адрес</label>
             <input type="text" id="cm-address" placeholder="г. Уфа, ул. Ленина, д. 1">
           </div>
-          <div class="modal-field full">
-            <label>Telegram chat ID (необязательно)</label>
-            <input type="text" id="cm-telegram" placeholder="Для будущих уведомлений">
-          </div>
         </div>
+      </div>
+      <div class="modal-section" id="cm-orders-wrap" style="display:none">
+        <div class="modal-section-title">Заказы клиента</div>
+        <div id="cm-orders"></div>
       </div>
     </div>
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeCustomerModal()">Отмена</button>
+      <button class="btn-print" id="btn-cm-order" style="display:none" onclick="startOrderForCustomer(editingCustomerId)">+ Новый заказ</button>
       <button class="btn-save" id="btn-save-customer" onclick="saveStandaloneCustomer()">Создать клиента</button>
     </div>
   </div>
@@ -3421,55 +3437,9 @@ function switchTab(tab) {
   else { btnNew.style.display = 'none'; }
 
   if (tab === 'dashboard') loadDashboard();
-  if (tab === 'customers') renderCustomersTable();
+  if (tab === 'customers') refreshCustomers();
   if (tab === 'employees') renderEmployeesTable();
   if (tab === 'settings') fillShopSettings();
-}
-
-function ordersCountFor(customerId) {
-  return ORDERS.filter(o => o.customer_id === customerId).length;
-}
-
-function renderCustomersTable() {
-  const tbody = document.getElementById('customers-tbody');
-  const empty = document.getElementById('customers-empty');
-  const table = document.getElementById('customers-table');
-
-  if (CUSTOMERS.length === 0) {
-    table.style.display = 'none';
-    empty.style.display = 'block';
-    return;
-  }
-  table.style.display = '';
-  empty.style.display = 'none';
-
-  tbody.innerHTML = CUSTOMERS.map(c => `
-    <tr>
-      <td class="name">${escapeAttr(c.full_name)}</td>
-      <td>${escapeAttr(c.phone || '')}</td>
-      <td>${c.telegram_chat_id ? escapeAttr(c.telegram_chat_id) : '—'}</td>
-      <td><span class="order-count">${ordersCountFor(c.id)}</span></td>
-      <td><button class="op-btn" onclick="editCustomer(${c.id})">✎ Изменить</button></td>
-    </tr>
-  `).join('');
-}
-
-async function editCustomer(id) {
-  const cust = CUSTOMERS.find(x => x.id === id);
-  if (!cust) return;
-  const full_name = prompt('ФИО клиента:', cust.full_name || '');
-  if (full_name === null) return;
-  const phone = prompt('Телефон:', cust.phone || '');
-  if (phone === null) return;
-  const address = prompt('Адрес (можно пусто):', cust.address || '');
-  if (address === null) return;
-  try {
-    const updated = await api('PUT', `/customers/${id}`, { full_name: full_name.trim(), phone: phone.trim(), address: address.trim() });
-    const idx = CUSTOMERS.findIndex(x => x.id === id);
-    if (idx !== -1) CUSTOMERS[idx] = updated;
-    renderCustomersTable();
-    toast('Клиент обновлён', 'success');
-  } catch (e) { toast(e.message, 'error'); }
 }
 
 // ============================================================================
@@ -3603,48 +3573,137 @@ async function saveInlineCustomer() {
 // ============================================================================
 // Отдельное модальное окно создания клиента (вкладка «Клиенты»)
 // ============================================================================
-function openCustomerModal() {
-  document.getElementById('cm-name').value = '';
-  document.getElementById('cm-phone').value = '';
-  document.getElementById('cm-address').value = '';
-  document.getElementById('cm-telegram').value = '';
+// ============================================================================
+// Клиенты: поиск, должники, карточка с историей заказов
+// ============================================================================
+let CUST_FILTER = 'all';
+let CUST_SEARCH = '';
+let editingCustomerId = null;
+
+function setCustFilter(f) {
+  CUST_FILTER = f;
+  document.querySelectorAll('#cust-filter button').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderCustomersTable();
+}
+function onCustSearch(v) { CUST_SEARCH = (v || '').trim().toLowerCase(); renderCustomersTable(); }
+
+async function refreshCustomers() {
+  try { CUSTOMERS = await api('GET', '/customers/'); } catch (e) { /* оставляем прежний список */ }
+  renderCustomersTable();
+}
+
+function renderCustomersTable() {
+  const base = CUSTOMERS.filter(c => c.full_name !== RETAIL_NAME);   // служебный клиент быстрых продаж не показываем
+  const words = CUST_SEARCH.split(/\s+/).filter(Boolean);
+  const digits = CUST_SEARCH.replace(/\D/g, '');
+  let list = base.filter(c => {
+    const name = (c.full_name || '').toLowerCase();
+    const phone = (c.phone || '').replace(/\D/g, '');
+    return !words.length || words.every(w => name.includes(w)) || (digits.length >= 3 && phone.includes(digits));
+  });
+  if (CUST_FILTER === 'debt') list = list.filter(c => parseFloat(c.debt || 0) > 0).sort((a, b) => parseFloat(b.debt) - parseFloat(a.debt));
+  else list.sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'ru'));
+
+  const table = document.getElementById('customers-table');
+  const empty = document.getElementById('customers-empty');
+  if (!list.length) {
+    table.style.display = 'none';
+    empty.style.display = 'block';
+    empty.textContent = !base.length ? 'Клиентов пока нет — нажмите «+ Новый клиент» вверху.'
+      : (CUST_FILTER === 'debt' && !CUST_SEARCH ? 'Должников нет 👍' : 'Никого не найдено.');
+    return;
+  }
+  table.style.display = '';
+  empty.style.display = 'none';
+  document.getElementById('customers-tbody').innerHTML = list.map(c => {
+    const debt = parseFloat(c.debt || 0);
+    return `
+    <tr class="clickable-row" onclick="openCustomerModal(${c.id})">
+      <td class="name">${escapeAttr(c.full_name)}${c.address ? `<div class="ol-sub">${escapeAttr(c.address)}</div>` : ''}</td>
+      <td>${escapeAttr(c.phone || '')}</td>
+      <td class="r"><span class="order-count">${c.orders_count || 0}</span></td>
+      <td class="r">${c.orders_count ? '₽ ' + fmt(c.total) : '—'}</td>
+      <td class="r">${debt > 0 ? `<span class="ol-owe">₽ ${fmt(debt)}</span>` : '—'}</td>
+      <td class="r"><button class="op-btn" onclick="event.stopPropagation(); startOrderForCustomer(${c.id})">+ Заказ</button></td>
+    </tr>`;
+  }).join('');
+}
+
+// Карточка клиента: id — правка (с историей заказов), без id — новый клиент.
+function openCustomerModal(id) {
+  editingCustomerId = id || null;
+  const c = id ? CUSTOMERS.find(x => x.id === id) : null;
+  document.getElementById('cm-title').textContent = c ? 'Клиент' : 'Новый клиент';
+  document.getElementById('cm-subtitle').textContent = c
+    ? `${c.orders_count || 0} заказ(ов) на ₽ ${fmt(c.total)}${parseFloat(c.debt || 0) > 0 ? ' · долг ₽ ' + fmt(c.debt) : ''}` : '';
+  document.getElementById('cm-name').value = c ? c.full_name : '';
+  document.getElementById('cm-phone').value = c ? (c.phone || '') : '';
+  document.getElementById('cm-address').value = c ? (c.address || '') : '';
   document.getElementById('customer-form-error').className = 'form-error';
+  document.getElementById('cm-orders-wrap').style.display = c ? '' : 'none';
+  document.getElementById('btn-cm-order').style.display = c ? '' : 'none';
+  document.getElementById('btn-save-customer').textContent = c ? 'Сохранить' : 'Создать клиента';
+  if (c) {
+    const mine = ORDERS.filter(o => o.customer_id === id).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    const row = o => {
+      const bal = parseFloat(o.balance_due || 0);
+      return `<div class="dash-row clickable-row" onclick="openOrderFromCustomer(${o.id})">
+        <div><div class="dr-main">№${escapeAttr(o.order_number)} · ${escapeAttr(orderTypeLabel(o))}</div>
+          <div class="dr-sub">${o.created_at ? new Date(o.created_at).toLocaleDateString('ru-RU') : ''} · ${o.status === 'completed' ? 'выполнен' : 'принят'}</div></div>
+        <div class="dr-right"><div class="dr-main">${o.total_price != null ? '₽ ' + fmt(o.total_price) : '—'}</div>
+          <div class="dr-sub">${o.total_price == null ? '' : (bal > 0 ? `<span class="ol-owe">долг ₽ ${fmt(bal)}</span>` : 'оплачен')}</div></div>
+      </div>`;
+    };
+    let html = mine.length ? mine.map(row).join('') : '<div class="dash-empty">Заказов пока нет.</div>';
+    if ((c.orders_count || 0) > mine.length)
+      html += '<div class="items-hint">Показаны последние заказы. Остальные найдите через поиск на вкладке «Заказы».</div>';
+    document.getElementById('cm-orders').innerHTML = html;
+  }
   document.getElementById('customer-modal').classList.add('open');
 }
-function closeCustomerModal() {
-  document.getElementById('customer-modal').classList.remove('open');
-}
-function closeCustomerModalOutside(e) {
-  if (e.target.id === 'customer-modal') closeCustomerModal();
+
+function openOrderFromCustomer(orderId) { closeCustomerModal(); openEditModal(orderId); }
+
+// Новый заказ с уже выбранным клиентом.
+function startOrderForCustomer(id) {
+  closeCustomerModal();
+  openCreateModal();
+  fillCustomerSelect(id);
 }
 
 async function saveStandaloneCustomer() {
   const name = document.getElementById('cm-name').value.trim();
   const phone = document.getElementById('cm-phone').value.trim();
   const address = document.getElementById('cm-address').value.trim() || null;
-  const telegram = document.getElementById('cm-telegram').value.trim() || null;
   const errEl = document.getElementById('customer-form-error');
   errEl.className = 'form-error';
-
   if (!name)  { errEl.textContent = 'Укажите ФИО клиента.'; errEl.className = 'form-error show'; return; }
   if (!phone) { errEl.textContent = 'Укажите телефон клиента.'; errEl.className = 'form-error show'; return; }
 
   const btn = document.getElementById('btn-save-customer');
+  const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Сохраняем...';
   try {
-    const created = await api('POST', '/customers/', { full_name: name, phone, address, telegram_chat_id: telegram });
-    CUSTOMERS.push(created);
+    if (editingCustomerId) await api('PUT', `/customers/${editingCustomerId}`, { full_name: name, phone, address });
+    else await api('POST', '/customers/', { full_name: name, phone, address });
     closeCustomerModal();
-    renderCustomersTable();
-    toast('Клиент добавлен', 'success');
+    await refreshCustomers();
+    toast(editingCustomerId ? 'Клиент обновлён' : 'Клиент добавлен', 'success');
   } catch (err) {
     errEl.textContent = err.message;
     errEl.className = 'form-error show';
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Создать клиента';
+    btn.textContent = label;
   }
+}
+
+function closeCustomerModal() {
+  document.getElementById('customer-modal').classList.remove('open');
+}
+function closeCustomerModalOutside(e) {
+  if (e.target.id === 'customer-modal') closeCustomerModal();
 }
 
 // ============================================================================
