@@ -2273,3 +2273,5 @@ def dashboard_details(
 @app.get("/health", tags=["Служебные"], summary="Проверка работоспособности")
 def health_check():
     return {"status": "ok", "service": "CRM Ритуальных Услуг"}
+
+# auto-deploy smoke test
